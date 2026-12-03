@@ -66,8 +66,7 @@ const publishSettingsSchema = z.object({
   owner: z.string().min(1).max(100),
   repo: z.string().min(1).max(100),
   branch: z.string().min(1).max(180),
-  basePath: z.string().min(1).max(300),
-  includeWorkflow: z.boolean(),
+  customDomain: z.string().max(253),
 });
 
 export const studioRoutes = new Hono();
@@ -88,9 +87,7 @@ studioRoutes.get("/status", (c) => {
     accessKeyRequired: Boolean(process.env.APP_ACCESS_KEY),
     shop,
     githubOwner: process.env.GITHUB_OWNER || "",
-    githubRepo: process.env.GITHUB_REPO || "",
     githubBranch: process.env.GITHUB_BRANCH || "main",
-    publicLandingBaseUrl: process.env.PUBLIC_LANDING_BASE_URL || "",
   });
 });
 

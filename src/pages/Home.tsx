@@ -26,7 +26,16 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { DEMO_LANDING, MOREKA_BRAND, type LandingData, type ProductVariant, type PublishResult, type PublishSettings, type StudioStatus } from "@contracts/landing";
+import {
+  DEMO_LANDING,
+  MOREKA_BRAND,
+  suggestedRepositoryName,
+  type LandingData,
+  type ProductVariant,
+  type PublishResult,
+  type PublishSettings,
+  type StudioStatus,
+} from "@contracts/landing";
 import { normalizeVariant } from "@contracts/colors";
 import { renderLanding } from "@contracts/renderer";
 import { exportLanding, getStudioStatus, importProduct, publishToGithub, saveAccessKey } from "@/lib/studio-api";
@@ -62,13 +71,12 @@ function loadSettings(): PublishSettings {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") as Partial<PublishSettings>;
     return {
       owner: saved.owner || "",
-      repo: saved.repo || "",
+      repo: saved.repo === "moreka-landings" ? "" : saved.repo || "",
       branch: saved.branch || "main",
-      basePath: saved.basePath || "landings",
-      includeWorkflow: saved.includeWorkflow !== false,
+      customDomain: saved.customDomain || "",
     };
   } catch {
-    return { owner: "", repo: "", branch: "main", basePath: "landings", includeWorkflow: true };
+    return { owner: "", repo: "", branch: "main", customDomain: "" };
   }
 }
 
@@ -107,7 +115,7 @@ export default function Home() {
       setSettings((current) => ({
         ...current,
         owner: current.owner || nextStatus.githubOwner,
-        repo: current.repo || nextStatus.githubRepo,
+        repo: current.repo || suggestedRepositoryName(data.slug),
         branch: current.branch || nextStatus.githubBranch,
       }));
     } catch (error) {
@@ -149,6 +157,7 @@ export default function Home() {
     try {
       const imported = await importProduct(productInput);
       updateData(imported);
+      setSettings((current) => ({ ...current, repo: suggestedRepositoryName(imported.slug), customDomain: "" }));
       setActiveTab("content");
       setNotice({ type: "success", text: `Producto importado: ${imported.images.length} imágenes y ${imported.variants.length} variantes. Revisa el contenido antes de publicar.` });
     } catch (error) {
@@ -187,7 +196,7 @@ export default function Home() {
       setResult(publishResult);
       setConfirmOpen(false);
       setActiveTab("publish");
-      setNotice({ type: "success", text: "La landing se publicó en GitHub. Si el workflow y sus secretos están configurados, el despliegue comenzará automáticamente." });
+      setNotice({ type: "success", text: "El repositorio quedó publicado y GitHub Pages fue activado. La primera disponibilidad de la URL puede tardar unos minutos." });
     } catch (error) {
       setNotice({ type: "error", text: error instanceof Error ? error.message : "No se pudo publicar en GitHub." });
     } finally {
@@ -259,7 +268,7 @@ export default function Home() {
 
         <aside className="preview-panel" aria-label="Vista previa de la landing">
           <div className="preview-toolbar"><div><span className="live-dot" /><strong>Vista en vivo</strong></div><div className="device-switch" aria-label="Tamaño de vista previa"><button type="button" className={device === "desktop" ? "active" : ""} aria-label="Vista de escritorio" aria-pressed={device === "desktop"} onClick={() => setDevice("desktop")}><Monitor size={17} /></button><button type="button" className={device === "mobile" ? "active" : ""} aria-label="Vista móvil" aria-pressed={device === "mobile"} onClick={() => setDevice("mobile")}><Smartphone size={17} /></button></div></div>
-          <div className="browser-chrome"><span className="browser-dot" /><span className="browser-dot" /><span className="browser-dot" /><span className="browser-address">morekashop.com/<strong>{data.slug}</strong></span></div>
+          <div className="browser-chrome"><span className="browser-dot" /><span className="browser-dot" /><span className="browser-dot" /><span className="browser-address">{settings.customDomain || `${settings.owner || "usuario"}.github.io/`}<strong>{settings.customDomain ? "" : settings.repo}</strong></span></div>
           <div className={`preview-stage ${device}`}><iframe title="Vista previa de la landing generada" srcDoc={previewHtml} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" style={{ width: device === "mobile" ? "min(375px, 100%)" : "100%" }} /></div>
           <div className="preview-foot"><span>HTML estático · Imágenes incluidas al exportar</span><a href={data.productUrl} target="_blank" rel="noreferrer">Abrir producto <ChevronRight size={14} /></a></div>
         </aside>
@@ -267,8 +276,8 @@ export default function Home() {
 
       <AlertDialog open={confirmOpen} onOpenChange={(open) => { if (!publishing) setConfirmOpen(open); }}>
         <AlertDialogContent>
-          <AlertDialogHeader><AlertDialogTitle>¿Publicar esta landing en GitHub?</AlertDialogTitle><AlertDialogDescription>Se crearán o reemplazarán los archivos de <strong>{settings.basePath}/{data.slug}/</strong> en <strong>{settings.owner}/{settings.repo}</strong>, rama <strong>{settings.branch}</strong>. No se modificará Shopify.</AlertDialogDescription></AlertDialogHeader>
-          <div className="confirm-summary"><span>{data.heroTitle} {data.heroAccent}</span><span>{settings.includeWorkflow ? "Incluye workflow para DigitalOcean" : "Sin workflow de despliegue"}</span></div>
+          <AlertDialogHeader><AlertDialogTitle>¿Publicar esta landing en GitHub Pages?</AlertDialogTitle><AlertDialogDescription>Se creará si es necesario el repositorio público <strong>{settings.owner}/{settings.repo}</strong> y se actualizará su raíz en la rama <strong>{settings.branch}</strong>. Después se activará GitHub Pages. No se modificará Shopify ni se copiará la landing al Droplet.</AlertDialogDescription></AlertDialogHeader>
+          <div className="confirm-summary"><span>{data.heroTitle} {data.heroAccent}</span><span>{settings.customDomain ? `Dominio: ${settings.customDomain}` : `URL: ${settings.owner}.github.io/${settings.repo}`}</span></div>
           <AlertDialogFooter><AlertDialogCancel disabled={publishing}>Cancelar</AlertDialogCancel><button className="button-accent" type="button" disabled={publishing} onClick={confirmPublish}>{publishing ? <LoaderCircle className="spin" size={17} /> : <Github size={17} />}{publishing ? "Publicando…" : "Sí, publicar ahora"}</button></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

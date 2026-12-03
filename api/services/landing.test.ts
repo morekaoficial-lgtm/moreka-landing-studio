@@ -1,16 +1,23 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
-import { DEMO_LANDING, getPurchaseUrl } from "../../contracts/landing";
+import { DEMO_LANDING, getPurchaseUrl, type PublishSettings } from "../../contracts/landing";
 import { detectVariantColor, landingPalette } from "../../contracts/colors";
 import { renderLanding } from "../../contracts/renderer";
-import { deploymentWorkflow } from "./bundle";
-import { publishLanding } from "./github";
+import { createLandingFiles } from "./bundle";
+import { normalizeCustomDomain, publishLanding } from "./github";
 import { extractProductHandle, slugify } from "./shopify";
 
 const originalEnv = { ...process.env };
 afterEach(() => {
   process.env = { ...originalEnv };
 });
+
+const publishSettings: PublishSettings = {
+  owner: "moreka",
+  repo: "moreka-k109",
+  branch: "main",
+  customDomain: "k109.morekashop.com",
+};
 
 describe("importación de Shopify", () => {
   it("extrae el handle desde URLs localizadas", () => {
@@ -84,69 +91,111 @@ describe("renderizado estático", () => {
     expect(landingPalette("#ffffff").accentText).toBe("#17191f");
   });
 
-  it("genera un workflow acotado al producto", () => {
-    const yaml = deploymentWorkflow(DEMO_LANDING, { owner: "moreka", repo: "landings", branch: "main", basePath: "landings", includeWorkflow: true });
-    expect(yaml).toContain('LANDING_SOURCE: "landings/k109"');
-    expect(yaml).toContain('LANDING_REMOTE: "/opt/moreka-landing-studio/landings/k109"');
-    expect(yaml).toContain("secrets.DO_SSH_KEY");
-    expect(yaml).not.toContain("GITHUB_TOKEN");
+  it("genera archivos de Pages y el CNAME del dominio", async () => {
+    const files = await createLandingFiles(structuredClone(DEMO_LANDING), publishSettings);
+    const byPath = new Map(files.map((file) => [file.path, file.content]));
+    expect(byPath.has("index.html")).toBe(true);
+    expect(byPath.has(".nojekyll")).toBe(true);
+    expect(byPath.get("CNAME")?.toString()).toBe("k109.morekashop.com\n");
+    expect(byPath.get("README.md")?.toString()).toContain("GitHub Pages");
+    expect(files.some((file) => file.path.startsWith(".github/"))).toBe(false);
+  });
+
+  it("valida dominios sin esquemas ni rutas", () => {
+    expect(normalizeCustomDomain(" K109.MorekaShop.com. ")).toBe("k109.morekashop.com");
+    expect(normalizeCustomDomain("")).toBe("");
+    expect(() => normalizeCustomDomain("https://k109.morekashop.com")).toThrow(/sin https/);
+    expect(() => normalizeCustomDomain("k109.morekashop.com/producto")).toThrow(/sin https/);
   });
 });
 
-describe("publicación en GitHub", () => {
-  it("publica la landing y el workflow en un solo commit atómico", async () => {
+describe("publicación en GitHub Pages", () => {
+  it("crea el repositorio, publica en raíz y activa Pages con dominio", async () => {
     const paths: string[] = [];
     const treePaths: string[] = [];
+    const requestBodies: { url: string; body: Record<string, unknown> }[] = [];
     let blobNumber = 0;
+
     const server: Server = createServer(async (request, response) => {
       let raw = "";
       for await (const chunk of request) raw += chunk;
       const body = raw ? JSON.parse(raw) : {};
-      paths.push(`${request.method} ${request.url}`);
+      const url = request.url || "";
+      paths.push(`${request.method} ${url}`);
+      requestBodies.push({ url, body });
       response.setHeader("Content-Type", "application/json");
-      if (request.url === "/repos/moreka/landings") {
-        response.end(JSON.stringify({ full_name: "moreka/landings" }));
-      } else if (request.url?.endsWith("/git/ref/heads/main")) {
+
+      if (url === "/repos/moreka/moreka-k109" && request.method === "GET") {
+        response.statusCode = 404;
+        response.end(JSON.stringify({ message: "Not Found" }));
+      } else if (url === "/user") {
+        response.end(JSON.stringify({ login: "moreka" }));
+      } else if (url === "/user/repos" && request.method === "POST") {
+        response.statusCode = 201;
+        response.end(JSON.stringify({ full_name: "moreka/moreka-k109", default_branch: "main" }));
+      } else if (url.endsWith("/git/ref/heads/main")) {
         response.end(JSON.stringify({ object: { sha: "base-sha" } }));
-      } else if (request.url?.endsWith("/git/commits/base-sha")) {
+      } else if (url.endsWith("/git/commits/base-sha")) {
         response.end(JSON.stringify({ tree: { sha: "base-tree" } }));
-      } else if (request.url?.endsWith("/git/blobs")) {
+      } else if (url.endsWith("/git/blobs")) {
         response.statusCode = 201;
         response.end(JSON.stringify({ sha: `blob-${++blobNumber}` }));
-      } else if (request.url?.endsWith("/git/trees")) {
+      } else if (url.endsWith("/git/trees")) {
         for (const item of body.tree) treePaths.push(item.path);
         response.statusCode = 201;
         response.end(JSON.stringify({ sha: "new-tree" }));
-      } else if (request.url?.endsWith("/git/commits")) {
+      } else if (url.endsWith("/git/commits")) {
         response.statusCode = 201;
         response.end(JSON.stringify({ sha: "new-commit" }));
-      } else if (request.url?.endsWith("/git/refs/heads/main")) {
+      } else if (url.endsWith("/git/refs/heads/main")) {
         response.end(JSON.stringify({ ref: "refs/heads/main" }));
+      } else if (url === "/repos/moreka/moreka-k109/pages" && request.method === "GET") {
+        response.statusCode = 404;
+        response.end(JSON.stringify({ message: "Not Found" }));
+      } else if (url === "/repos/moreka/moreka-k109/pages" && request.method === "POST") {
+        response.statusCode = 201;
+        response.end(JSON.stringify({ html_url: "https://moreka.github.io/moreka-k109/" }));
+      } else if (url === "/repos/moreka/moreka-k109/pages" && request.method === "PUT") {
+        response.end(JSON.stringify({}));
       } else {
         response.statusCode = 404;
         response.end(JSON.stringify({ message: "Not Found" }));
       }
     });
+
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("No se pudo iniciar el servidor de prueba");
     process.env.GITHUB_API_URL = `http://127.0.0.1:${address.port}`;
     process.env.GITHUB_TOKEN = "token-de-prueba";
+
     try {
-      const result = await publishLanding(structuredClone(DEMO_LANDING), {
-        owner: "moreka",
-        repo: "landings",
-        branch: "main",
-        basePath: "landings",
-        includeWorkflow: true,
+      const result = await publishLanding(structuredClone(DEMO_LANDING), publishSettings);
+      expect(result.repositoryCreated).toBe(true);
+      expect(result.pagesEnabled).toBe(true);
+      expect(result.landingUrl).toBe("https://k109.morekashop.com/");
+      expect(result.pagesSettingsUrl).toBe("https://github.com/moreka/moreka-k109/settings/pages");
+      expect(result.dnsTarget).toBe("moreka.github.io");
+      expect(treePaths).toContain("index.html");
+      expect(treePaths).toContain("favicon.ico");
+      expect(treePaths).toContain(".nojekyll");
+      expect(treePaths).toContain("CNAME");
+      expect(treePaths).toContain("README.md");
+      expect(treePaths.some((path) => path.startsWith("landings/"))).toBe(false);
+      expect(treePaths.some((path) => path.startsWith(".github/"))).toBe(false);
+      expect(paths).toContain("POST /user/repos");
+      expect(paths).toContain("POST /repos/moreka/moreka-k109/pages");
+      expect(paths).toContain("PUT /repos/moreka/moreka-k109/pages");
+      expect(paths.filter((path) => path === "POST /repos/moreka/moreka-k109/git/commits")).toHaveLength(1);
+
+      const creation = requestBodies.find((item) => item.url === "/user/repos");
+      expect(creation?.body).toMatchObject({ name: "moreka-k109", private: false, auto_init: true });
+      const pagesUpdate = requestBodies.find((item) => item.url === "/repos/moreka/moreka-k109/pages" && item.body.cname);
+      expect(pagesUpdate?.body).toMatchObject({
+        build_type: "legacy",
+        source: { branch: "main", path: "/" },
+        cname: "k109.morekashop.com",
       });
-      expect(result.filesWritten).toBe(9);
-      expect(treePaths).toContain("landings/k109/index.html");
-      expect(treePaths).toContain("landings/k109/favicon.ico");
-      expect(treePaths).toContain(".github/workflows/deploy-k109.yml");
-      expect(treePaths.some((path) => path.includes("landings/.github"))).toBe(false);
-      expect(paths.filter((path) => path === "POST /repos/moreka/landings/git/commits")).toHaveLength(1);
-      expect(paths).toContain("PATCH /repos/moreka/landings/git/refs/heads/main");
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
     }

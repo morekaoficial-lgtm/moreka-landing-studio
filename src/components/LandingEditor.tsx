@@ -1,10 +1,11 @@
-import { CheckCircle2, Download, ExternalLink, Github, Image as ImageIcon, Plus, Store, Trash2 } from "lucide-react";
+import { CheckCircle2, Download, ExternalLink, Github, Globe, Image as ImageIcon, Plus, Store, Trash2 } from "lucide-react";
 import { Field, PanelHeading } from "./EditorField";
 import VariantColorsEditor from "./VariantColorsEditor";
 import { BRAND_COLOR_PRESETS, variantColorLabel } from "@contracts/colors";
 import {
   formatPrice,
   MOREKA_BRAND,
+  suggestedRepositoryName,
   type LandingData,
   type PublishResult,
   type PublishSettings,
@@ -321,7 +322,7 @@ export default function LandingEditor({
   if (activeTab === "publish") {
     return (
       <div className="editor-body">
-        <PanelHeading title="Exportar y publicar" description="Genera una landing estática o envíala a tu repositorio con confirmación manual." />
+        <PanelHeading title="Exportar y publicar" description="Crea un repositorio por producto y publica la landing directamente en GitHub Pages." />
         <div className="connection-list">
           <div className="connection-row">
             <Store size={20} />
@@ -336,25 +337,40 @@ export default function LandingEditor({
         </div>
 
         <section className="form-section">
-          <h3>Destino en GitHub</h3>
+          <h3>Repositorio del producto</h3>
+          <p className="section-help">Si no existe, se creará como repositorio público. La landing necesita ser pública para funcionar en GitHub Pages.</p>
           <div className="two-columns">
             <Field label="Usuario u organización" value={settings.owner} onChange={(owner) => setSettings({ ...settings, owner })} placeholder="tu-usuario" />
-            <Field label="Repositorio existente" value={settings.repo} onChange={(repo) => setSettings({ ...settings, repo })} placeholder="moreka-landings" />
+            <Field label="Repositorio de este producto" value={settings.repo} onChange={(repo) => setSettings({ ...settings, repo })} placeholder="moreka-k109" />
           </div>
           <div className="two-columns">
             <Field label="Rama" value={settings.branch} onChange={(branch) => setSettings({ ...settings, branch })} />
-            <Field label="Carpeta base" value={settings.basePath} onChange={(basePath) => setSettings({ ...settings, basePath })} />
+            <Field
+              label="Slug de la landing"
+              value={data.slug}
+              onChange={(value) => {
+                const previousSuggestion = suggestedRepositoryName(data.slug);
+                const slug = value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+                patch({ slug });
+                setSettings({ ...settings, repo: settings.repo === previousSuggestion || !settings.repo ? suggestedRepositoryName(slug) : settings.repo });
+              }}
+              hint="El repositorio se genera con este identificador; puedes cambiarlo arriba."
+            />
           </div>
+        </section>
+
+        <section className="form-section">
+          <h3><Globe size={18} /> Dominio y GitHub Pages</h3>
           <Field
-            label="Slug de la landing"
-            value={data.slug}
-            onChange={(slug) => patch({ slug: slug.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") })}
-            hint={`Ruta final en el repositorio: ${settings.basePath}/${data.slug}/index.html`}
+            label="Dominio personalizado (opcional)"
+            value={settings.customDomain}
+            onChange={(customDomain) => setSettings({ ...settings, customDomain: customDomain.trim().toLowerCase() })}
+            placeholder={`${data.slug}.morekashop.com`}
+            hint="Sin https:// ni rutas. Si lo dejas vacío, se usará la dirección github.io y se quitará cualquier dominio previo."
           />
-          <label className="check-row">
-            <input type="checkbox" checked={settings.includeWorkflow} onChange={(event) => setSettings({ ...settings, includeWorkflow: event.target.checked })} />
-            <span><strong>Incluir despliegue automático al Droplet</strong><small>Crea un workflow de GitHub Actions. Requiere los secretos DO_HOST, DO_USER y DO_SSH_KEY en el repositorio.</small></span>
-          </label>
+          <p className="inline-note">
+            Al publicar se creará el archivo CNAME y se guardará el dominio en GitHub Pages. En tu proveedor DNS, un subdominio debe apuntar mediante CNAME a <strong>{settings.owner || "tu-usuario"}.github.io</strong>. La propagación DNS y el certificado HTTPS dependen de esa configuración.
+          </p>
         </section>
 
         <div className="publish-summary">
@@ -366,7 +382,7 @@ export default function LandingEditor({
           <button className="button-dark" type="button" onClick={onExport} disabled={exporting}>
             <Download size={18} /> {exporting ? "Generando ZIP…" : "Descargar ZIP"}
           </button>
-          <button className="button-accent" type="button" onClick={onPublish} disabled={!status?.githubConfigured || publishing || !data.slug}>
+          <button className="button-accent" type="button" onClick={onPublish} disabled={!status?.githubConfigured || publishing || !data.slug || !settings.owner || !settings.repo || !settings.branch}>
             <Github size={18} /> {publishing ? "Publicando…" : "Revisar y publicar"}
           </button>
         </div>
@@ -374,7 +390,16 @@ export default function LandingEditor({
         {result ? (
           <div className="success-box" role="status">
             <CheckCircle2 size={24} />
-            <div><strong>Publicación completada</strong><p>Se escribieron {result.filesWritten} archivos en el repositorio.</p><div className="result-links"><a href={result.filesUrl} target="_blank" rel="noreferrer">Ver archivos <ExternalLink size={14} /></a>{result.landingUrl ? <a href={result.landingUrl} target="_blank" rel="noreferrer">Abrir landing <ExternalLink size={14} /></a> : null}</div></div>
+            <div>
+              <strong>{result.repositoryCreated ? "Repositorio creado y Pages activado" : "Landing actualizada y Pages activado"}</strong>
+              <p>Se escribieron {result.filesWritten} archivos. GitHub puede tardar unos minutos en construir la primera versión.</p>
+              {result.customDomain ? <p>Dominio: <strong>{result.customDomain}</strong>. Configura su CNAME hacia <strong>{result.dnsTarget}</strong> en el proveedor DNS.</p> : null}
+              <div className="result-links">
+                <a href={result.repoUrl} target="_blank" rel="noreferrer">Ver repositorio <ExternalLink size={14} /></a>
+                <a href={result.pagesSettingsUrl} target="_blank" rel="noreferrer">Configuración de Pages <ExternalLink size={14} /></a>
+                <a href={result.landingUrl} target="_blank" rel="noreferrer">Abrir landing <ExternalLink size={14} /></a>
+              </div>
+            </div>
           </div>
         ) : null}
       </div>

@@ -83,26 +83,31 @@ export type StudioStatus = {
   accessKeyRequired: boolean;
   shop: string;
   githubOwner: string;
-  githubRepo: string;
   githubBranch: string;
-  publicLandingBaseUrl: string;
 };
 
 export type PublishSettings = {
   owner: string;
   repo: string;
   branch: string;
-  basePath: string;
-  includeWorkflow: boolean;
+  customDomain: string;
 };
 
 export type PublishResult = {
   repoUrl: string;
   filesUrl: string;
+  pagesSettingsUrl: string;
   landingUrl: string;
   filesWritten: number;
-  workflowIncluded: boolean;
+  repositoryCreated: boolean;
+  pagesEnabled: boolean;
+  customDomain: string;
+  dnsTarget: string;
 };
+
+export function suggestedRepositoryName(slug: string): string {
+  return `moreka-${slug || "producto"}`;
+}
 
 export const MOREKA_BRAND: BrandConfig = {
   name: "Moreka Shop",

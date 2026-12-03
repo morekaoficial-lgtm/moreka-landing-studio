@@ -33,58 +33,33 @@ async function imageBuffer(url: string): Promise<Buffer> {
   return buffer;
 }
 
-export function deploymentWorkflow(data: LandingData, settings: PublishSettings): string {
-  const folder = `${settings.basePath.replace(/^\/+|\/+$/g, "")}/${data.slug}`;
-  const workflowName = `Publicar ${data.slug}`;
-  const remoteRoot = (process.env.LANDING_REMOTE_ROOT || "/opt/moreka-landing-studio/landings").replace(/\/+$/, "");
-  const lines = [
-    `name: ${JSON.stringify(workflowName)}`,
-    "on:",
-    "  push:",
-    `    branches: [${JSON.stringify(settings.branch)}]`,
-    "    paths:",
-    `      - ${JSON.stringify(`${folder}/**`)}`,
-    `      - ${JSON.stringify(`.github/workflows/deploy-${data.slug}.yml`)}`,
-    "  workflow_dispatch:",
-    "concurrency:",
-    `  group: deploy-${data.slug}`,
-    "  cancel-in-progress: true",
-    "permissions:",
-    "  contents: read",
-    "jobs:",
-    "  deploy:",
-    "    runs-on: ubuntu-latest",
-    "    env:",
-    `      LANDING_SOURCE: ${JSON.stringify(folder)}`,
-    `      LANDING_REMOTE: ${JSON.stringify(`${remoteRoot}/${data.slug}`)}`,
-    "    steps:",
-    "      - uses: actions/checkout@v4",
-    "      - name: Configurar acceso SSH",
-    "        run: |",
-    "          mkdir -p ~/.ssh && chmod 700 ~/.ssh",
-    '          printf \'%s\\n\' "${{ secrets.DO_SSH_KEY }}" > ~/.ssh/id_ed25519',
-    "          chmod 600 ~/.ssh/id_ed25519",
-    '          PORT="${{ secrets.DO_SSH_PORT || \'22\' }}"',
-    '          ssh-keyscan -p "$PORT" -H "${{ secrets.DO_HOST }}" >> ~/.ssh/known_hosts',
-    "      - name: Copiar landing al Droplet",
-    "        run: |",
-    '          PORT="${{ secrets.DO_SSH_PORT || \'22\' }}"',
-    '          TARGET="${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}"',
-    '          ssh -p "$PORT" "$TARGET" "mkdir -p \'$LANDING_REMOTE\'"',
-    '          rsync -az --delete -e "ssh -p $PORT" "$LANDING_SOURCE/" "$TARGET:$LANDING_REMOTE/"',
-    "",
-  ];
-  return lines.join("\n");
-}
-
 export async function createLandingFiles(data: LandingData, settings?: PublishSettings): Promise<BundleFile[]> {
   if (!data.heroTitle.trim()) throw new Error("El producto necesita un título.");
   if (!data.productUrl.trim()) throw new Error("Falta la URL de compra del producto.");
+
+  const productName = `${data.heroTitle} ${data.heroAccent}`.trim();
+  const readme = [
+    `# ${productName}`,
+    "",
+    `Landing estática de Moreka para el producto ${data.slug}.`,
+    "",
+    "Publicada con GitHub Pages desde la raíz de este repositorio.",
+    `Compra: ${data.productUrl}`,
+    "",
+  ].join("\n");
+
   const files: BundleFile[] = [
     { path: "index.html", content: Buffer.from(renderLanding(data, "export"), "utf8") },
     { path: "favicon.ico", content: await readFile(path.join(publicAssetRoot(), "favicon.ico")) },
     { path: "assets/favicon.png", content: await readFile(path.join(publicAssetRoot(), "icon-192.png")) },
+    { path: ".nojekyll", content: Buffer.alloc(0) },
+    { path: "README.md", content: Buffer.from(readme, "utf8") },
   ];
+
+  if (settings?.customDomain) {
+    files.push({ path: "CNAME", content: Buffer.from(`${settings.customDomain}\n`, "utf8") });
+  }
+
   const urls = new Set<string>([
     data.brand.logoBlue,
     data.brand.logoWhite,
@@ -95,9 +70,6 @@ export async function createLandingFiles(data: LandingData, settings?: PublishSe
   urls.delete("");
   for (const url of urls) {
     files.push({ path: `assets/${assetFileName(url)}`, content: await imageBuffer(url) });
-  }
-  if (settings?.includeWorkflow) {
-    files.push({ path: `.github/workflows/deploy-${data.slug}.yml`, content: Buffer.from(deploymentWorkflow(data, settings), "utf8") });
   }
   return files;
 }
