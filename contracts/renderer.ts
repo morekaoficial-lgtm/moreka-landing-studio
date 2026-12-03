@@ -93,6 +93,14 @@ function updateVariant(id){
   if(hero&&variant.image)hero.src=variant.image;
 }
 document.querySelectorAll('[data-variant]').forEach((button)=>button.addEventListener('click',()=>updateVariant(button.getAttribute('data-variant'))));
+document.querySelectorAll('a[href^="#"]').forEach((link)=>link.addEventListener('click',(event)=>{
+  const hash=link.getAttribute('href')||'';
+  if(hash.length<2)return;
+  const target=document.getElementById(hash.slice(1));
+  if(!target)return;
+  event.preventDefault();
+  target.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
+}));
 `;
 }
 

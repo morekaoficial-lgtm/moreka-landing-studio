@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
+import { parse } from "node-html-parser";
 import { DEMO_LANDING, getPurchaseUrl, type PublishSettings } from "../../contracts/landing";
 import { detectVariantColor, landingPalette } from "../../contracts/colors";
 import { renderLanding } from "../../contracts/renderer";
@@ -65,6 +66,24 @@ describe("renderizado estático", () => {
   it("omite reseñas cuando no existen", () => {
     const data = { ...structuredClone(DEMO_LANDING), testimonials: [] };
     expect(renderLanding(data)).not.toContain('id="opiniones"');
+  });
+
+  it.each(["preview", "export"] as const)("desplaza los enlaces internos sin navegar en modo %s", (mode) => {
+    const html = renderLanding(structuredClone(DEMO_LANDING), mode);
+    const document = parse(html);
+    const internalLinks = document.querySelectorAll('a[href^="#"]');
+
+    expect(internalLinks.length).toBeGreaterThanOrEqual(3);
+    for (const link of internalLinks) {
+      const hash = link.getAttribute("href") || "";
+      expect(hash.length).toBeGreaterThan(1);
+      expect(document.getElementById(hash.slice(1)), `Destino de ${hash}`).not.toBeNull();
+    }
+    expect(html).toContain("document.querySelectorAll('a[href^=\"#\"]')");
+    expect(html).toContain("event.preventDefault()");
+    expect(html).toContain("document.getElementById(hash.slice(1))");
+    expect(html).toContain("target.scrollIntoView");
+    expect(html).toContain("prefers-reduced-motion: reduce");
   });
 
   it("muestra solamente colores y señala los no identificados", () => {
